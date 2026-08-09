@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>90s Underground Street Racer - Sound Edition</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: manipulation;
+        }
+
+        body {
+            background-color: #050508;
+            color: #fff;
+            font-family: 'Courier New', Courier, monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 900px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        canvas {
+            border: 4px solid #f59e0b;
+            border-radius: 8px;
+            box-shadow: 0 0 25px rgba(245, 158, 11, 0.4), inset 0 0 15px rgba(0,0,0,0.8);
+            image-rendering: pixelated;
+            width: 100%;
+            max-width: 900px;
+            height: auto;
+            aspect-ratio: 16 / 9;
+            background-color: #09090b;
+        }
+
+        /* Kontrol Layar Sentuh untuk HP */
+        #touch-controls {
+            display: none;
+            width: 100%;
+            max-width: 900px;
+            margin-top: 12px;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0 10px;
+        }
+
+        .d-pad {
+            display: flex;
+            gap: 12px;
+        }
+
+        .touch-btn {
+            background: rgba(245, 158, 11, 0.2);
+            border: 2px solid #f59e0b;
+            border-radius: 10px;
+            color: #f59e0b;
+            font-size: 20px;
+            font-weight: bold;
+            width: 65px;
+            height: 65px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            box-shadow: 0 4px 0 #78350f;
+        }
+
+        .touch-btn:active {
+            background: #f59e0b;
+            color: #000;
+            transform: translateY(2px);
+            box-shadow: none;
+        }
+
+        .btn-nitro {
+            background: rgba(239, 68, 68, 0.3);
+            border-color: #ef4444;
+            color: #ef4444;
+            width: 80px;
+            height: 80px;
+            border-radius: 50%;
+            font-size: 14px;
+        }
+
+        .instructions {
+            margin-top: 8px;
+            font-size: 11px;
+            color: #a1a1aa;
+            text-align: center;
+            letter-spacing: 1px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas" width="900" height="506"></canvas>
+
+    <div id="touch-controls">
+        <div class="d-pad">
+            <div class="touch-btn" id="btn-left">◄</div>
+            <div class="touch-btn" id="btn-right">►</div>
+        </div>
+        <button class="touch-btn btn-nitro" id="btn-nitro">NITRO</button>
+    </div>
+
+    <div class="instructions">
+        <strong>PC:</strong> Panah ◄ ► / A-D = Belok | Spasi / Shift = NITRO<br>
+        <strong>HP:</strong> Tombol ◄ ► Belok & Tombol NITRO di Layar
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+
+    // --- WEB AUDIO API (SOUND SYNTHESIZER 90s) ---
+    let audioCtx = null;
+    let engineOsc = null;
+    let engineGain = null;
+    let nosNoiseNode = null;
+    let nosGain = null;
+
+    function initAudio() {
+        if (audioCtx) return;
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AudioContext();
+
+        // 1. Synthesizer Suara Mesin (Oscillator Sawtooth)
+        engineOsc = audioCtx.createOscillator();
+        engineGain = audioCtx.createGain();
+        engineOsc.type = 'sawtooth';
+        engineOsc.frequency.setValueAtTime(50, audioCtx.currentTime);
+        engineGain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+        engineOsc.connect(engineGain);
+        engineGain.connect(audioCtx.destination);
+        engineOsc.start();
+
+        // 2. Synthesizer Suara NOS (White Noise Generator)
+        const bufferSize = audioCtx.sampleRate * 2;
+        const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        const output = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+            output[i] = Math.random() * 2 - 1;
+        }
+
+        nosNoiseNode = audioCtx.createBufferSource();
+        nosNoiseNode.buffer = noiseBuffer;
+        nosNoiseNode.loop = true;
+
+        const nosFilter = audioCtx.createBiquadFilter();
+        nosFilter.type = 'bandpass';
+        nosFilter.frequency.setValueAtTime(1200, audioCtx.currentTime);
+
+        nosGain = audioCtx.createGain();
+        nosGain.gain.setValueAtTime(0, audioCtx.currentTime);
+
+        nosNoiseNode.connect(nosFilter);
+        nosFilter.connect(nosGain);
+        nosGain.connect(audioCtx.destination);
+        nosNoiseNode.start();
+    }
+
+    function updateEngineSound(currentSpeed, isNitroActive) {
+        if (!audioCtx) return;
+        
+        // Atur Pitch Suara Mesin Berdasarkan Kecepatan Mobil
+        let baseFreq = 40 + (currentSpeed * 12);
+        if (isNitroActive) baseFreq += 60;
+        engineOsc.frequency.setTargetAtTime(baseFreq, audioCtx.currentTime, 0.1);
+
+        // Atur Volume NOS
+        if (isNitroActive) {
+            nosGain.gain.setTargetAtTime(0.25, audioCtx.currentTime, 0.05);
+        } else {
+            nosGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.1);
+        }
+    }
+
+    function playScreechSound() {
+        if (!audioCtx) return;
+        let osc = audioCtx.createOscillator();
+        let gain = audioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(800, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(400, audioCtx.currentTime + 0.15);
+        gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.15);
+    }
+
+    function playCrashSound() {
+        if (!audioCtx) return;
+        let osc = audioCtx.createOscillator();
+        let gain = audioCtx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(120, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(30, audioCtx.currentTime + 0.4);
+        gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.4);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.4);
+    }
+
+    // Status Game
+    let gameState = 'START';
+    let score = 0;
+    let distance = 0;
+    let speed = 6;
+    let maxSpeed = 12;
+    let isNitro = false;
+
+    const keys = { Left: false, Right: false, Nitro: false };
+
+    // Jalur Jalanan (4 Jalur)
+    const lanes = [260, 370, 480, 590];
+
+    // Mobil Pemain
+    const player = {
+        lane: 1,
+        x: lanes[1],
+        targetX: lanes[1],
+        y: 380,
+        width: 54,
+        height: 90,
+        hp: 3
+    };
+
+    let traffic = [];
+    let graffitiDecals = [];
+
+    // Deteksi Layar Sentuh HP
+    if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
+        document.getElementById('touch-controls').style.display = 'flex';
+    }
+
+    // --- LISTENERS ---
+    window.addEventListener('keydown', (e) => {
+        initAudio();
+        if ((e.code === 'ArrowLeft' || e.code === 'KeyA') && player.lane > 0) {
+            player.lane--;
+            player.targetX = lanes[player.lane];
+            playScreechSound();
+        }
+        if ((e.code === 'ArrowRight' || e.code === 'KeyD') && player.lane < lanes.length - 1) {
+            player.lane++;
+            player.targetX = lanes[player.lane];
+            playScreechSound();
+        }
+        if (e.code === 'Space' || e.code === 'ShiftLeft') {
+            keys.Nitro = true;
+        }
+
+        if ((gameState === 'START' || gameState === 'GAMEOVER') && e.code === 'Space') {
+            initGame();
+        }
+    });
+
+    window.addEventListener('keyup', (e) => {
+        if (e.code === 'Space' || e.code === 'ShiftLeft') keys.Nitro = false;
+    });
+
+    function bindTouch(id, action) {
+        const btn = document.getElementById(id);
+        btn.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            initAudio();
+            if (action === 'left' && player.lane > 0) {
+                player.lane--;
+                player.targetX = lanes[player.lane];
+                playScreechSound();
+            }
+            if (action === 'right' && player.lane < lanes.length - 1) {
+                player.lane++;
+                player.targetX = lanes[player.lane];
+                playScreechSound();
+            }
+            if (action === 'nitro') keys.Nitro = true;
+            if (gameState !== 'PLAYING') initGame();
+        });
+        btn.addEventListener('touchend', (e) => {
+            e.preventDefault();
+            if (action === 'nitro') keys.Nitro = false;
+        });
+    }
+
+    bindTouch('btn-left', 'left');
+    bindTouch('btn-right', 'right');
+    bindTouch('btn-nitro', 'nitro');
+
+    canvas.addEventListener('click', () => {
+        initAudio();
+        if (gameState !== 'PLAYING') initGame();
+    });
+
+    // --- INIT GAME ---
+    function initGame() {
+        player.lane = 1;
+        player.x = lanes[1];
+        player.targetX = lanes[1];
+        player.hp = 3;
+        score = 0;
+        distance = 0;
+        speed = 6;
+        gameState = 'PLAYING';
+        traffic = [];
+
+        graffitiDecals = [];
+        for (let i = 0; i < 15; i++) {
+            graffitiDecals.push({
+                y: i * 150,
+                side: i % 2 === 0 ? 'left' : 'right',
+                text: ['FASTOCK', 'ACAB', 'UNDERGROUND', '90s', 'STREET'][Math.floor(Math.random() * 5)],
+                color: ['#f59e0b', '#ef4444', '#ec4899', '#3b82f6'][Math.floor(Math.random() * 4)]
+            });
+        }
+    }
+
+    // --- DRAWING FUNCTIONS ---
+    function drawDriverHUD() {
+        ctx.fillStyle = '#18181b';
+        ctx.fillRect(20, 380, 100, 100);
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(20, 380, 100, 100);
+
+        // Rambut Keriting & Wajah
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.arc(70, 420, 22, Math.PI, 0, false);
+        ctx.fill();
+
+        ctx.fillStyle = '#fca5a5';
+        ctx.fillRect(55, 420, 30, 20);
+        ctx.fillStyle = '#000';
+        ctx.fillRect(72, 424, 6, 6);
+
+        // Jaket Puffer
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(45, 440, 50, 35);
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(40, 436, 60, 10);
+
+        ctx.fillStyle = '#f59e0b';
+        ctx.font = '10px "Courier New"';
+        ctx.fillText('DRIVER: PUFFER', 25, 495);
+    }
+
+    function drawGraffitiCar(x, y, isPlayer = true) {
+        ctx.save();
+        ctx.translate(x, y);
+
+        ctx.fillStyle = isPlayer ? '#475569' : '#64748b';
+        ctx.fillRect(-22, -40, 44, 80);
+
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(-20, -38, 40, 22);
+        ctx.fillRect(-20, 22, 40, 16);
+
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(-18, -14, 36, 32);
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(-16, -12, 32, 10);
+        ctx.fillRect(-16, 10, 32, 6);
+
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(-24, -44, 48, 6);
+        ctx.fillRect(-24, 40, 48, 6);
+
+        if (isPlayer) {
+            ctx.fillStyle = '#facc15';
+            ctx.beginPath();
+            ctx.arc(12, 2, 8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillRect(10, -10, 6, 20);
+
+            ctx.fillStyle = '#ef4444';
+            ctx.font = 'bold 7px sans-serif';
+            ctx.fillText('FAST', -16, -26);
+
+            if (isNitro) {
+                ctx.fillStyle = '#3b82f6';
+                ctx.fillRect(-12, 44, 8, 18 + Math.random() * 10);
+                ctx.fillRect(4, 44, 8, 18 + Math.random() * 10);
+                ctx.fillStyle = '#60a5fa';
+                ctx.fillRect(-10, 44, 4, 10);
+                ctx.fillRect(6, 44, 4, 10);
+            }
+        }
+
+        ctx.fillStyle = isPlayer ? '#fef08a' : '#ef4444';
+        ctx.fillRect(-20, -43, 8, 4);
+        ctx.fillRect(12, -43, 8, 4);
+
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(-20, 41, 8, 3);
+        ctx.fillRect(12, 41, 8, 3);
+
+        ctx.fillStyle = '#000';
+        ctx.fillRect(-26, -30, 5, 14);
+        ctx.fillRect(21, -30, 5, 14);
+        ctx.fillRect(-26, 18, 5, 14);
+        ctx.fillRect(21, 18, 5, 14);
+
+        ctx.restore();
+    }
+
+    function drawEnvironment() {
+        ctx.fillStyle = '#18181b';
+        ctx.fillRect(200, 0, 500, canvas.height);
+
+        ctx.fillStyle = '#09090b';
+        ctx.fillRect(0, 0, 200, canvas.height);
+        ctx.fillRect(700, 0, 200, canvas.height);
+
+        let stripeOffset = (distance * 5) % 40;
+        for (let y = -40; y < canvas.height; y += 40) {
+            ctx.fillStyle = (Math.floor((y + stripeOffset) / 40) % 2 === 0) ? '#ef4444' : '#ffffff';
+            ctx.fillRect(192, y + stripeOffset, 8, 40);
+            ctx.fillRect(700, y + stripeOffset, 8, 40);
+        }
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+        for (let l = 1; l < 4; l++) {
+            let x = 200 + l * 125;
+            for (let y = -50; y < canvas.height; y += 60) {
+                ctx.fillRect(x - 2, y + stripeOffset, 4, 30);
+            }
+        }
+
+        graffitiDecals.forEach(g => {
+            g.y += speed;
+            if (g.y > canvas.height + 50) g.y = -100;
+
+            ctx.fillStyle = g.color;
+            ctx.font = '900 14px "Courier New"';
+            if (g.side === 'left') {
+                ctx.fillText(g.text, 30, g.y);
+            } else {
+                ctx.fillText(g.text, 730, g.y);
+            }
+        });
+    }
+
+    // --- LOGIKA UPDATE ---
+    function update() {
+        if (gameState !== 'PLAYING') {
+            updateEngineSound(0, false);
+            return;
+        }
+
+        // Status Nitro & Kecepatan
+        if (keys.Nitro) {
+            speed = maxSpeed * 1.6;
+            isNitro = true;
+            score += 2;
+        } else {
+            speed = maxSpeed;
+            isNitro = false;
+            score += 1;
+        }
+
+        // Update Audio
+        updateEngineSound(speed, isNitro);
+
+        distance += speed * 0.1;
+
+        // Smooth Movement
+        player.x += (player.targetX - player.x) * 0.25;
+
+        // Spawn Vehicle
+        if (Math.random() < 0.03) {
+            let randomLane = Math.floor(Math.random() * 4);
+            let isPedestrian = Math.random() < 0.25;
+
+            traffic.push({
+                x: lanes[randomLane],
+                y: -100,
+                speed: 2 + Math.random() * 3,
+                isPedestrian: isPedestrian
+            });
+        }
+
+        // Update Lalu Lintas
+        for (let i = traffic.length - 1; i >= 0; i--) {
+            let t = traffic[i];
+            t.y += speed - t.speed;
+
+            // Collision Detection
+            if (
+                Math.abs(player.x - t.x) < 35 &&
+                Math.abs(player.y - t.y) < 65
+            ) {
+                traffic.splice(i, 1);
+                player.hp--;
+                playCrashSound();
+
+                if (player.hp <= 0) {
+                    gameState = 'GAMEOVER';
+                }
+                continue;
+            }
+
+            if (t.y > canvas.height + 100) {
+                traffic.splice(i, 1);
+            }
+        }
+    }
+
+    // --- GAME LOOP ---
+    function loop() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        drawEnvironment();
+
+        traffic.forEach(t => {
+            if (t.isPedestrian) {
+                ctx.fillStyle = '#334155';
+                ctx.fillRect(t.x - 12, t.y - 12, 24, 24);
+                ctx.fillStyle = '#0f172a';
+                ctx.beginPath();
+                ctx.arc(t.x, t.y - 8, 10, 0, Math.PI * 2);
+                ctx.fill();
+            } else {
+                drawGraffitiCar(t.x, t.y, false);
+            }
+        });
+
+        drawGraffitiCar(player.x, player.y, true);
+        drawDriverHUD();
+
+        // UI Skor & Speedometer
+        ctx.fillStyle = '#f59e0b';
+        ctx.font = '900 18px "Courier New"';
+        ctx.textAlign = 'left';
+        ctx.fillText(`SCORE: ${score}`, 20, 40);
+        ctx.fillText(`KM/H : ${Math.floor(speed * 18)}`, 20, 70);
+
+        ctx.fillText(`HP   : `, 20, 100);
+        for (let i = 0; i < player.hp; i++) {
+            ctx.fillStyle = '#ef4444';
+            ctx.fillText('❤️', 90 + i * 25, 100);
+        }
+
+        // Overlay CRT Scanlines
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.15)';
+        for (let y = 0; y < canvas.height; y += 4) {
+            ctx.fillRect(0, y, canvas.width, 2);
+        }
+
+        if (gameState !== 'PLAYING') {
+            ctx.fillStyle = 'rgba(5, 5, 8, 0.85)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.textAlign = 'center';
+
+            if (gameState === 'START') {
+                ctx.fillStyle = '#f59e0b';
+                ctx.font = '900 32px "Courier New"';
+                ctx.fillText('90s STREET DRIVER', canvas.width / 2, 180);
+
+                ctx.fillStyle = '#cbd5e1';
+                ctx.font = '16px "Courier New"';
+                ctx.fillText('Suara Mesin & NOS Aktif!', canvas.width / 2, 230);
+
+                ctx.fillStyle = '#22c55e';
+                ctx.font = 'bold 18px "Courier New"';
+                ctx.fillText('KLIK / KETUK LAYAR UNTUK MULAI', canvas.width / 2, 320);
+            } else if (gameState === 'GAMEOVER') {
+                ctx.fillStyle = '#ef4444';
+                ctx.font = '900 36px "Courier New"';
+                ctx.fillText('CRASHED! GAME OVER', canvas.width / 2, 200);
+
+                ctx.fillStyle = '#facc15';
+                ctx.font = '20px "Courier New"';
+                ctx.fillText(`TOTAL SKOR AKHIR: ${score}`, canvas.width / 2, 260);
+
+                ctx.fillStyle = '#fff';
+                ctx.font = '16px "Courier New"';
+                ctx.fillText('Klik / Ketuk Layar untuk Coba Lagi', canvas.width / 2, 340);
+            }
+        }
+
+        if (gameState === 'PLAYING') update();
+
+        requestAnimationFrame(loop);
+    }
+
+    loop();
+</script>
+
+</body>
+</html>
